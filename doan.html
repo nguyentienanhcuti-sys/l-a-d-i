@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Đoán bạn nói dối</title>
+<style>
+:root{color-scheme:light dark}
+body{font:18px system-ui,sans-serif;max-width:440px;margin:auto;padding:20px}
+input,button{box-sizing:border-box;width:100%;font:inherit;padding:12px;margin:5px 0;border-radius:12px;border:2px solid #7c6cf0;background:Canvas;color:CanvasText}
+button{font-weight:700}
+.card{border:1px solid #8886;border-radius:16px;padding:12px;margin:12px 0}
+.row{display:flex;align-items:center;gap:8px}.row input[type=radio]{width:24px;height:24px}
+</style></head><body>
+<h1>Đoán bạn nói dối 🤥</h1>
+<div id="join">
+<input id="room" maxlength="12" placeholder="Mã phòng (cả nhóm nhập giống nhau)">
+<input id="me" maxlength="20" placeholder="Biệt danh của bạn">
+<button id="go">Vào phòng</button>
+</div>
+<div id="write" hidden><p>Viết 3 câu về bạn, rồi chấm vào câu <b>xạo</b>.</p>
+<div id="fields"></div><button id="send">Gửi</button></div>
+<div id="play" hidden><h2 id="title"></h2><div id="list"></div><h2>Điểm</h2><div id="board"></div></div>
+<p id="msg" aria-live="polite"></p>
+<script>
+const URL_='https://cgttlnbemhhhjvjcfvld.supabase.co/rest/v1/';
+const KEY='sb_publishable_diaIpQTMJKDIKfMUoMXIiA_OJUJXy5J';
+const $=id=>document.getElementById(id);
+const el=(t,text,c)=>{const e=document.createElement(t);if(text!=null)e.textContent=text;if(c)e.className=c;return e};
+let room,me,last='',timer;
+async function api(path,body){
+  const r=await fetch(URL_+path,{method:body?'POST':'GET',headers:{apikey:KEY,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+  if(!r.ok)throw r.status;
+  return body?null:r.json();
+}
+const fail=e=>$('msg').textContent=e===409?'Tên này có người dùng trong phòng rồi, hoặc bạn đã đoán câu này.':'Lỗi '+e+'. Kiểm tra mạng và đoạn SQL.';
+for(let i=0;i<3;i++){
+  const d=el('div',null,'row'),r=el('input'),t=el('input');
+  r.type='radio';r.name='lie';r.value=i;r.setAttribute('aria-label','Câu '+(i+1)+' là câu xạo');
+  t.id='s'+i;t.maxLength=100;t.placeholder='Câu '+(i+1);d.append(r,t);$('fields').append(d);
+}
+async function load(){
+  try{
+    const q='?room=eq.'+encodeURIComponent(room);
+    const [sets,gs]=await Promise.all([api('lie_sets'+q+'&order=created_at'),api('lie_guesses'+q)]);
+    $('msg').textContent='';
+    const joined=sets.some(s=>s.name===me);
+    $('write').hidden=joined;$('play').hidden=!joined;
+    const now=JSON.stringify([sets,gs]);
+    if(!joined||now===last)return;
+    last=now;
+    $('title').textContent='Phòng '+room+': '+sets.length+' người';
+    const others=sets.filter(s=>s.name!==me);
+    $('list').replaceChildren(...others.map(s=>{
+      const c=el('div',null,'card'),g=gs.find(g=>g.owner===s.name&&g.guesser===me);
+      c.append(el('b',s.name+' nói:'));
+      s.lines.forEach((line,i)=>{
+        const mark=!g?'':i===s.lie?' 🤥 xạo':g.pick===i?' ❌ bạn chọn':'';
+        const b=el('button',line+mark);b.disabled=!!g;
+        b.onclick=async()=>{b.disabled=true;try{await api('lie_guesses',{room,owner:s.name,guesser:me,pick:i});await load()}catch(e){fail(e);b.disabled=false}};
+        c.append(b);
+      });
+      if(g)c.append(el('p',g.pick===s.lie?'Bạn bắt được rồi!':'Bạn bị lừa rồi!'));
+      return c;
+    }));
+    if(!others.length)$('list').append(el('p','Gửi link và mã phòng cho bạn bè rồi chờ họ vào nhé.'));
+    const score=sets.map(p=>{
+      let n=0;
+      gs.forEach(g=>{const s=sets.find(x=>x.name===g.owner);if(!s)return;
+        if(g.guesser===p.name&&g.pick===s.lie)n++;
+        if(g.owner===p.name&&g.pick!==s.lie)n++;});
+      return [p.name,n];
+    }).sort((a,b)=>b[1]-a[1]);
+    $('board').replaceChildren(...score.map(([n,v])=>el('p',n+': '+v+' điểm')));
+  }catch(e){fail(e)}
+}
+$('go').onclick=()=>{
+  room=$('room').value.trim().toUpperCase();me=$('me').value.trim();
+  if(!room||!me){$('msg').textContent='Nhập cả mã phòng và biệt danh.';return}
+  try{localStorage.setItem('doan',JSON.stringify([room,me]))}catch(e){}
+  $('join').hidden=true;load();clearInterval(timer);timer=setInterval(load,3000);
+};
+$('send').onclick=async()=>{
+  const lines=[0,1,2].map(i=>$('s'+i).value.trim()),pick=document.querySelector('[name=lie]:checked');
+  if(lines.some(x=>!x)||!pick){$('msg').textContent='Điền đủ 3 câu và chấm câu xạo.';return}
+  $('send').disabled=true;
+  try{await api('lie_sets',{room,name:me,lines,lie:+pick.value});await load()}catch(e){fail(e)}
+  $('send').disabled=false;
+};
+try{const [r,n]=JSON.parse(localStorage.getItem('doan'));$('room').value=r;$('me').value=n}catch(e){}
+</script></body></html>
